@@ -32,17 +32,17 @@ class SalesTransaction(SqlBase):
 
     customer_name: Mapped[str] = mapped_column(
         String(150),
-        nullable=False
+        nullable=True
     )
 
     customer_age: Mapped[int] = mapped_column(
         Integer,
-        nullable=False
+        nullable=True
     )
 
     customer_gender: Mapped[str] = mapped_column(
         String(20),
-        nullable=False
+        nullable=True
     )
 
     customer_segment: Mapped[str] = mapped_column(
@@ -97,7 +97,7 @@ class SalesTransaction(SqlBase):
 
     product_name: Mapped[str] = mapped_column(
         String(150),
-        nullable=False
+        nullable=True
     )
 
     product_category: Mapped[str] = mapped_column(
@@ -142,7 +142,7 @@ class SalesTransaction(SqlBase):
 
     payment_method: Mapped[str] = mapped_column(
         String(50),
-        nullable=False
+        nullable=True
     )
 
     order_status: Mapped[str] = mapped_column(
@@ -157,11 +157,11 @@ class SalesTransaction(SqlBase):
 
     delivery_days: Mapped[int] = mapped_column(
         Integer,
-        nullable=False
+        nullable=True
     )
 
     return_flag: Mapped[str] = mapped_column(
-        String(1),
+        String(3),
         nullable=False
     )
 
@@ -182,12 +182,12 @@ class SalesTransaction(SqlBase):
 
     customer_rating: Mapped[float] = mapped_column(
         Numeric(3, 1),
-        nullable=False
+        nullable=True
     )
 
     inventory_level: Mapped[int] = mapped_column(
         Integer,
-        nullable=False
+        nullable=True
     )
 
     order_year: Mapped[int] = mapped_column(

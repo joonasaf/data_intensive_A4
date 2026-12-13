@@ -25,6 +25,7 @@ class SalesTransactionBase(BaseModel):
 
 
     customer_name: str = Field(
+        default=None,
         min_length=1,
         max_length=150
     )
@@ -37,6 +38,7 @@ class SalesTransactionBase(BaseModel):
 
 
     customer_gender: str = Field(
+        default=None,
         min_length=1,
         max_length=20
     )
@@ -97,6 +99,7 @@ class SalesTransactionBase(BaseModel):
 
 
     product_name: str = Field(
+        default=None,
         min_length=1,
         max_length=150
     )
@@ -144,6 +147,7 @@ class SalesTransactionBase(BaseModel):
 
 
     payment_method: str = Field(
+        default=None,
         min_length=1,
         max_length=50
     )
@@ -162,13 +166,15 @@ class SalesTransactionBase(BaseModel):
 
 
     delivery_days: int = Field(
+        default=None,
         ge=0
     )
 
 
     return_flag: str = Field(
-        min_length=1,
-        max_length=1
+        default=None,
+        min_length=2,
+        max_length=3
     )
 
 
@@ -185,12 +191,14 @@ class SalesTransactionBase(BaseModel):
 
 
     customer_rating: float = Field(
+        default=None,
         ge=1,
         le=5
     )
 
 
     inventory_level: int = Field(
+        default=None,
         ge=0
     )
 

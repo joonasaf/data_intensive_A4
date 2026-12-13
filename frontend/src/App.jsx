@@ -94,17 +94,20 @@ const EDIT_FIELDS = [
   {
     key: "customer_name",
     label: "Customer Name",
-    type: "text"
+    type: "text",
+    optional: true
   },
   {
     key: "customer_age",
     label: "Customer Age",
-    type: "number"
+    type: "number",
+    optional: true
   },
   {
     key: "customer_gender",
     label: "Customer Gender",
-    type: "text"
+    type: "text",
+    optional: true
   },
   {
     key: "customer_segment",
@@ -159,7 +162,8 @@ const EDIT_FIELDS = [
   {
     key: "product_name",
     label: "Product Name",
-    type: "text"
+    type: "text",
+    optional: true
   },
   {
     key: "product_category",
@@ -209,7 +213,8 @@ const EDIT_FIELDS = [
   {
     key: "payment_method",
     label: "Payment Method",
-    type: "text"
+    type: "text",
+    optional: true
   },
   {
     key: "order_status",
@@ -224,7 +229,8 @@ const EDIT_FIELDS = [
   {
     key: "delivery_days",
     label: "Delivery Days",
-    type: "number"
+    type: "number",
+    optional: true
   },
   {
     key: "return_flag",
@@ -252,12 +258,14 @@ const EDIT_FIELDS = [
     key: "customer_rating",
     label: "Customer Rating",
     type: "number",
-    step: "0.1"
+    step: "0.1",
+    optional: true
   },
   {
     key: "inventory_level",
     label: "Inventory Level",
-    type: "number"
+    type: "number",
+    optional: true
   },
   {
     key: "order_year",
@@ -290,37 +298,39 @@ const FLOAT_FIELDS = new Set([
 ]);
 
 
+const OPTIONAL_FIELDS = new Set([
+  "customer_name",
+  "customer_age",
+  "customer_gender",
+  "product_name",
+  "payment_method",
+  "delivery_days",
+  "return_reason",
+  "promotion_code",
+  "customer_rating",
+  "inventory_level"
+]);
 
 
-function normalizeFieldValue(
-  fieldName,
-  value
-) {
-  if (INTEGER_FIELDS.has(fieldName)) {
-    return Number.parseInt(
-      value,
-      10
-    );
+function normalizeFieldValue(fieldName, value) {
+  if (
+    OPTIONAL_FIELDS.has(fieldName) &&
+    String(value).trim() === ""
+  ) {
+    return null;
   }
 
+  if (INTEGER_FIELDS.has(fieldName)) {
+    return Number.parseInt(value, 10);
+  }
 
   if (FLOAT_FIELDS.has(fieldName)) {
     return Number.parseFloat(value);
   }
 
-
-  if (
-    fieldName === "return_reason"
-    || fieldName === "promotion_code"
-  ) {
-    return value.trim() === ""
-      ? null
-      : value;
-  }
-
-
   return value;
 }
+
 
 
 
@@ -368,6 +378,9 @@ function App() {
     setRecords
   ] = useState([]);
 
+  const [currentPage, setCurrentPage] = useState(1);
+  const [totalRecords, setTotalRecords] = useState(0);
+  const PAGE_SIZE = 50;
 
   const [
     searchInput,
@@ -430,7 +443,8 @@ function App() {
     loadRecords();
   }, [
     selectedSource,
-    activeSearchTerm
+    activeSearchTerm,
+    currentPage
   ]);
 
 
@@ -440,30 +454,35 @@ function App() {
     setLoading(true);
     setError("");
 
-
     try {
+      const offset = (currentPage - 1) * PAGE_SIZE;
+      
       const data = await searchTransactions(
         selectedSource,
         activeSearchTerm,
-        500
+        PAGE_SIZE,
+        offset
       );
 
-      setRecords(data);
+      setRecords(data.items);
+      setTotalRecords(data.total);
 
     } catch (requestError) {
+    
       setError(requestError.message);
-
     } finally {
+    
       setLoading(false);
     }
   }
 
 
+
   function handleSearchSubmit(event) {
     event.preventDefault();
 
-
     setSuccessMessage("");
+    setCurrentPage(1);
     setActiveSearchTerm(
       searchInput.trim()
     );
@@ -472,6 +491,7 @@ function App() {
 
   function clearSearch() {
     setSearchInput("");
+    setCurrentPage(1);
     setActiveSearchTerm("");
   }
 
@@ -595,6 +615,21 @@ function App() {
     }
   }
 
+  const totalPages = Math.max(
+    1,
+    Math.ceil(totalRecords / PAGE_SIZE)
+  );
+  function nextPage() {
+    if (currentPage < totalPages) {
+    setCurrentPage(currentPage + 1);
+    }
+  }
+  function previousPage() {
+    if (currentPage > 1) {
+    setCurrentPage(currentPage - 1);
+    }
+  }
+
 
   return (
     <main className="app">
@@ -620,9 +655,10 @@ function App() {
               ? "database-tab active"
               : "database-tab"
           }
-          onClick={() =>
-            setSelectedSource("all")
-          }
+          onClick={() => {
+            setSelectedSource("all");
+            setCurrentPage(1);
+          }}
         >
           All Data
         </button>
@@ -635,9 +671,10 @@ function App() {
               ? "database-tab active"
               : "database-tab"
           }
-          onClick={() =>
-            setSelectedSource("sql")
-          }
+          onClick={() => {
+            setSelectedSource("sql");
+            setCurrentPage(1);
+          }}
         >
           PostgreSQL
         </button>
@@ -650,9 +687,10 @@ function App() {
             ? "database-tab active"
             : "database-tab"
           }
-          onClick={() =>
-            setSelectedSource("nosql")
-          }
+          onClick={() => {
+            setSelectedSource("nosql");
+            setCurrentPage(1);
+          }}
         >
           MongoDB
         </button>
@@ -745,7 +783,7 @@ function App() {
 
 
           <p className="result-count">
-            {records.length} records displayed
+            Showing {records.length} of {totalRecords} records
           </p>
 
 
@@ -814,6 +852,30 @@ function App() {
               </table>
             </div>
           )}
+        <div className="pagination">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={previousPage}
+            disabled={currentPage === 1 || loading}
+          >
+            Previous
+          </button>
+          
+          <span className="page-info">
+            Page {currentPage} of {totalPages}
+          </span>
+
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={nextPage}
+            disabled={currentPage >= totalPages || loading}
+          >
+            Next
+          </button>
+        </div>
+
         </section>
 
 

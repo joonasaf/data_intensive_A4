@@ -51,29 +51,23 @@ async function request(path, options = {}) {
 export function searchTransactions(
     source,
     searchTerm = "",
-    limit = 500
+    limit = 50,
+    offset = 0
 ) {
     const parameters = new URLSearchParams();
 
-
     if (searchTerm.trim()) {
-        parameters.set(
-            "q",
-            searchTerm.trim()
-        );
+        parameters.set("q", searchTerm.trim());
     }
 
-
-    parameters.set(
-        "limit",
-        String(limit)
-    );
-
-
+    parameters.set("limit", String(limit));
+    parameters.set("offset", String(offset));
+    
     return request(
         `/api/search/${source}?${parameters.toString()}`
     );
 }
+
 
 
 

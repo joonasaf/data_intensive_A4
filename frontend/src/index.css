@@ -581,7 +581,24 @@ EDIT FORM
   background: #94a3b8;
 }
 
-
+.pagination {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 16px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #e5e7eb;
+}
+.page-info {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #475569;
+}
+.pagination button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
 
 
 /* ========================================
@@ -645,6 +662,7 @@ MOBILE / SMALL SCREENS
     width: 100%;
   }
 }
+
 
 
 

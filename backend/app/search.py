@@ -1,20 +1,23 @@
-from sqlalchemy import String, cast, or_, select
+import re
+
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.database import mongo_collection
 from app.models import SalesTransaction
-import re
 
-#------------------------------------------------
+
+# ============================================================
 # Constants
-#------------------------------------------------
+# ============================================================
 
-DEFAULT_LIMIT = 100
+DEFAULT_LIMIT = 50
 MAX_LIMIT = 500
 
-#------------------------------------------------
+
+# ============================================================
 # Helpers
-#------------------------------------------------
+# ============================================================
 
 def normalize_limit(limit: int) -> int:
     try:
@@ -25,313 +28,216 @@ def normalize_limit(limit: int) -> int:
     if numeric_limit < 1:
         return DEFAULT_LIMIT
 
-    return min(
-        numeric_limit,
-        MAX_LIMIT
-    )
+    return min(numeric_limit, MAX_LIMIT)
 
-def sql_record_to_dict(record: SalesTransaction) -> dict:
+
+def normalize_offset(offset: int) -> int:
+    try:
+        numeric_offset = int(offset)
+    except (TypeError, ValueError):
+        return 0
+
+    return max(numeric_offset, 0)
+
+
+def create_page(
+    items: list,
+    total: int,
+    limit: int,
+    offset: int,
+) -> dict:
     return {
-        "transaction_id":
-            record.transaction_id,
-
-        "order_id":
-            record.order_id,
-
-        "customer_id":
-            record.customer_id,
-
-        "customer_name":
-            record.customer_name,
-
-        "customer_age":
-            record.customer_age,
-
-        "customer_gender":
-            record.customer_gender,
-
-        "customer_segment":
-            record.customer_segment,
-
-        "order_date":
-            record.order_date.isoformat(),
-
-        "order_time":
-            record.order_time.isoformat(),
-
-        "sales_channel":
-            record.sales_channel,
-
-        "store_id":
-            record.store_id,
-
-        "store_name":
-            record.store_name,
-
-        "country":
-            record.country,
-
-        "region":
-            record.region,
-
-        "city":
-            record.city,
-
-        "product_id":
-            record.product_id,
-
-        "product_name":
-            record.product_name,
-
-        "product_category":
-            record.product_category,
-
-        "product_subcategory":
-            record.product_subcategory,
-
-        "quantity":
-            record.quantity,
-
-        "unit_price":
-            float(record.unit_price),
-
-        "discount_percentage":
-            float(record.discount_percentage),
-
-        "sales_amount":
-            float(record.sales_amount),
-
-        "cost_amount":
-            float(record.cost_amount),
-
-        "profit":
-            float(record.profit),
-
-        "payment_method":
-            record.payment_method,
-
-        "order_status":
-            record.order_status,
-
-        "shipping_method":
-            record.shipping_method,
-
-        "delivery_days":
-            record.delivery_days,
-
-        "return_flag":
-            record.return_flag,
-
-        "return_reason":
-            record.return_reason,
-
-        "sales_representative":
-            record.sales_representative,
-
-        "promotion_code":
-            record.promotion_code,
-
-        "customer_rating":
-            float(record.customer_rating),
-
-        "inventory_level":
-            record.inventory_level,
-
-        "order_year":
-            record.order_year,
-
-        "storage_type":
-            record.storage_type,
-
-        "version":
-            record.version
+        "items": items,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
     }
 
 
-def mongodb_document_to_dict(document: dict) -> dict:
-    result = dict(document)
+# ============================================================
+# PostgreSQL record conversion
+# ============================================================
 
-    # MongoDB's internal _id should not be returned
-    # separately because transaction_id is the
-    # application-level identifier.
-    result.pop("_id",None)
+def sql_record_to_dict(
+    record: SalesTransaction,
+) -> dict:
+    return {
+        "transaction_id": record.transaction_id,
+        "order_id": record.order_id,
+        "customer_id": record.customer_id,
+        "customer_name": record.customer_name,
+        "customer_age": record.customer_age,
+        "customer_gender": record.customer_gender,
+        "customer_segment": record.customer_segment,
+        "order_date": record.order_date.isoformat(),
+        "order_time": record.order_time.isoformat(),
+        "sales_channel": record.sales_channel,
+        "store_id": record.store_id,
+        "store_name": record.store_name,
+        "country": record.country,
+        "region": record.region,
+        "city": record.city,
+        "product_id": record.product_id,
+        "product_name": record.product_name,
+        "product_category": record.product_category,
+        "product_subcategory": record.product_subcategory,
+        "quantity": record.quantity,
+        "unit_price": float(record.unit_price),
+        "discount_percentage": float(
+            record.discount_percentage
+        ),
+        "sales_amount": float(record.sales_amount),
+        "cost_amount": float(record.cost_amount),
+        "profit": float(record.profit),
+        "payment_method": record.payment_method,
+        "order_status": record.order_status,
+        "shipping_method": record.shipping_method,
+        "delivery_days": record.delivery_days,
+        "return_flag": record.return_flag,
+        "return_reason": record.return_reason,
+        "sales_representative": record.sales_representative,
+        "promotion_code": record.promotion_code,
+        "customer_rating": (
+            float(record.customer_rating)
+            if record.customer_rating is not None
+            else None
+        ),
+        "inventory_level": record.inventory_level,
+        "order_year": record.order_year,
+        "storage_type": record.storage_type,
+        "version": record.version,
+    }
+
+
+# ============================================================
+# MongoDB document conversion
+# ============================================================
+
+def mongodb_document_to_dict(
+    document: dict,
+) -> dict:
+    result = dict(document)
+    result.pop("_id", None)
 
     return result
 
 
-#------------------------------------------------
+# ============================================================
+# PostgreSQL search conditions
+# ============================================================
+
+def build_sql_search_condition(
+    search_term: str,
+):
+    cleaned_search_term = search_term.strip()
+
+    if not cleaned_search_term:
+        return None
+
+    search_pattern = f"%{cleaned_search_term}%"
+
+    text_fields = [
+        SalesTransaction.transaction_id,
+        SalesTransaction.order_id,
+        SalesTransaction.customer_id,
+        SalesTransaction.customer_name,
+        SalesTransaction.customer_gender,
+        SalesTransaction.customer_segment,
+        SalesTransaction.sales_channel,
+        SalesTransaction.store_id,
+        SalesTransaction.store_name,
+        SalesTransaction.country,
+        SalesTransaction.region,
+        SalesTransaction.city,
+        SalesTransaction.product_id,
+        SalesTransaction.product_name,
+        SalesTransaction.product_category,
+        SalesTransaction.product_subcategory,
+        SalesTransaction.payment_method,
+        SalesTransaction.order_status,
+        SalesTransaction.shipping_method,
+        SalesTransaction.return_flag,
+        SalesTransaction.return_reason,
+        SalesTransaction.sales_representative,
+        SalesTransaction.promotion_code,
+        SalesTransaction.storage_type,
+    ]
+
+    numeric_and_date_fields = [
+        SalesTransaction.customer_age,
+        SalesTransaction.quantity,
+        SalesTransaction.unit_price,
+        SalesTransaction.discount_percentage,
+        SalesTransaction.sales_amount,
+        SalesTransaction.cost_amount,
+        SalesTransaction.profit,
+        SalesTransaction.delivery_days,
+        SalesTransaction.customer_rating,
+        SalesTransaction.inventory_level,
+        SalesTransaction.order_year,
+        SalesTransaction.order_date,
+        SalesTransaction.order_time,
+    ]
+
+    conditions = [
+        field.ilike(search_pattern)
+        for field in text_fields
+    ]
+
+    conditions.extend(
+        cast(field, String).ilike(search_pattern)
+        for field in numeric_and_date_fields
+    )
+
+    return or_(*conditions)
+
+
+# ============================================================
 # PostgreSQL search
-#------------------------------------------------
+# ============================================================
 
 def search_postgresql(
     database: Session,
     search_term: str = "",
-    limit: int = DEFAULT_LIMIT
-) -> list[dict]:
+    limit: int = DEFAULT_LIMIT,
+    offset: int = 0,
+) -> dict:
+    safe_limit = normalize_limit(limit)
+    safe_offset = normalize_offset(offset)
 
-    safe_limit = normalize_limit(
-        limit
+    condition = build_sql_search_condition(
+        search_term
     )
 
-    cleaned_search_term = (
-        search_term.strip()
+    count_statement = select(
+        func.count()
+    ).select_from(
+        SalesTransaction
     )
 
     statement = select(
         SalesTransaction
     )
 
-    if cleaned_search_term:
-        search_pattern = (
-            f"%{cleaned_search_term}%"
+    if condition is not None:
+        count_statement = count_statement.where(
+            condition
         )
 
         statement = statement.where(
-            or_(
-                SalesTransaction.transaction_id
-                .ilike(search_pattern),
-
-                SalesTransaction.order_id
-                .ilike(search_pattern),
-
-                SalesTransaction.customer_id
-                .ilike(search_pattern),
-
-                SalesTransaction.customer_name
-                .ilike(search_pattern),
-
-                SalesTransaction.customer_gender
-                .ilike(search_pattern),
-
-                SalesTransaction.customer_segment
-                .ilike(search_pattern),
-
-                SalesTransaction.sales_channel
-                .ilike(search_pattern),
-
-                SalesTransaction.store_id
-                .ilike(search_pattern),
-
-                SalesTransaction.store_name
-                .ilike(search_pattern),
-
-                SalesTransaction.country
-                .ilike(search_pattern),
-
-                SalesTransaction.region
-                .ilike(search_pattern),
-
-                SalesTransaction.city
-                .ilike(search_pattern),
-
-                SalesTransaction.product_id
-                .ilike(search_pattern),
-
-                SalesTransaction.product_name
-                .ilike(search_pattern),
-
-                SalesTransaction.product_category
-                .ilike(search_pattern),
-
-                SalesTransaction.product_subcategory
-                .ilike(search_pattern),
-
-                SalesTransaction.payment_method
-                .ilike(search_pattern),
-
-                SalesTransaction.order_status
-                .ilike(search_pattern),
-
-                SalesTransaction.shipping_method
-                .ilike(search_pattern),
-
-                SalesTransaction.return_flag
-                .ilike(search_pattern),
-
-                SalesTransaction.return_reason
-                .ilike(search_pattern),
-
-                SalesTransaction.sales_representative
-                .ilike(search_pattern),
-
-                SalesTransaction.promotion_code
-                .ilike(search_pattern),
-
-                SalesTransaction.storage_type
-                .ilike(search_pattern),
-
-                cast(
-                    SalesTransaction.customer_age,
-                    String
-                ).ilike(search_pattern),
-
-                cast(
-                    SalesTransaction.quantity,
-                    String
-                ).ilike(search_pattern),
-
-                cast(
-                    SalesTransaction.unit_price,
-                    String
-                ).ilike(search_pattern),
-
-                cast(
-                    SalesTransaction.discount_percentage,
-                    String
-                ).ilike(search_pattern),
-
-                cast(
-                    SalesTransaction.sales_amount,
-                    String
-                ).ilike(search_pattern),
-
-                cast(
-                    SalesTransaction.cost_amount,
-                    String
-                ).ilike(search_pattern),
-
-                cast(
-                    SalesTransaction.profit,
-                    String
-                ).ilike(search_pattern),
-
-                cast(
-                    SalesTransaction.delivery_days,
-                    String
-                ).ilike(search_pattern),
-
-                cast(
-                    SalesTransaction.customer_rating,
-                    String
-                ).ilike(search_pattern),
-
-                cast(
-                    SalesTransaction.inventory_level,
-                    String
-                ).ilike(search_pattern),
-
-                cast(
-                    SalesTransaction.order_year,
-                    String
-                ).ilike(search_pattern),
-
-                cast(
-                    SalesTransaction.order_date,
-                    String
-                ).ilike(search_pattern),
-
-                cast(
-                    SalesTransaction.order_time,
-                    String
-                ).ilike(search_pattern)
-            )
+            condition
         )
+
+    total = database.scalar(
+        count_statement
+    ) or 0
 
     statement = (
         statement
         .order_by(
-        SalesTransaction.transaction_id
+            SalesTransaction.transaction_id
         )
+        .offset(safe_offset)
         .limit(safe_limit)
     )
 
@@ -342,177 +248,163 @@ def search_postgresql(
     results = []
 
     for record in records:
-        result = sql_record_to_dict(
-            record
-        )
-
+        result = sql_record_to_dict(record)
         result["source"] = "SQL"
+        results.append(result)
 
-        results.append(
-            result
-        )
+    return create_page(
+        items=results,
+        total=total,
+        limit=safe_limit,
+        offset=safe_offset,
+    )
 
-    return results
 
+# ============================================================
+# MongoDB search query
+# ============================================================
 
-#------------------------------------------------
-# MongoDB search
-#------------------------------------------------
-
-def search_mongodb(
-    search_term: str = "",
-    limit: int = DEFAULT_LIMIT
-) -> list:
-    safe_limit = normalize_limit(limit)
-
+def build_mongodb_query(
+    search_term: str,
+) -> dict:
     cleaned_search_term = search_term.strip()
 
-    mongo_query = {}
+    if not cleaned_search_term:
+        return {}
 
-    # --------------------------------------------------------
-    # Search when user has entered a search term
-    # --------------------------------------------------------
+    escaped_search_term = re.escape(
+        cleaned_search_term
+    )
 
-    if cleaned_search_term:
-        escaped_search_term = re.escape(
+    regex_query = {
+        "$regex": escaped_search_term,
+        "$options": "i",
+    }
+
+    text_fields = [
+        "transaction_id",
+        "order_id",
+        "customer_id",
+        "customer_name",
+        "customer_gender",
+        "customer_segment",
+        "order_date",
+        "order_time",
+        "sales_channel",
+        "store_id",
+        "store_name",
+        "country",
+        "region",
+        "city",
+        "product_id",
+        "product_name",
+        "product_category",
+        "product_subcategory",
+        "payment_method",
+        "order_status",
+        "shipping_method",
+        "return_flag",
+        "return_reason",
+        "sales_representative",
+        "promotion_code",
+        "storage_type",
+    ]
+
+    search_conditions = [
+        {field: regex_query}
+        for field in text_fields
+    ]
+
+    try:
+        numeric_value = float(
             cleaned_search_term
         )
 
-        regex_query = {
-            "$regex": escaped_search_term,
-            "$options": "i"
-        }
-
-        # Text fields from the transaction document
-        text_fields = [
-            "transaction_id",
-            "order_id",
-            "customer_id",
-            "customer_name",
-            "customer_gender",
-            "customer_segment",
-            "order_date",
-            "order_time",
-            "sales_channel",
-            "store_id",
-            "store_name",
-            "country",
-            "region",
-            "city",
-            "product_id",
-            "product_name",
-            "product_category",
-            "product_subcategory",
-            "payment_method",
-            "order_status",
-            "shipping_method",
-            "return_flag",
-            "return_reason",
-            "sales_representative",
-            "promotion_code",
-            "storage_type"
+        numeric_fields = [
+            "unit_price",
+            "discount_percentage",
+            "sales_amount",
+            "cost_amount",
+            "profit",
+            "customer_rating",
         ]
 
-        search_conditions = []
+        for field in numeric_fields:
+            search_conditions.append({
+                field: numeric_value
+            })
 
-        # Add text field searches
-        for field in text_fields:
-            search_conditions.append(
-                {
-                    field: regex_query
-                }
+        if numeric_value.is_integer():
+            integer_value = int(
+                numeric_value
             )
 
-        # ----------------------------------------------------
-        # Numeric search
-        # ----------------------------------------------------
-
-        try:
-            numeric_value = float(
-                cleaned_search_term
-            )
-
-            numeric_fields = [
-                "unit_price",
-                "discount_percentage",
-                "sales_amount",
-                "cost_amount",
-                "profit",
-                "customer_rating"
+            integer_fields = [
+                "customer_age",
+                "quantity",
+                "delivery_days",
+                "inventory_level",
+                "order_year",
+                "version",
             ]
 
-            for field in numeric_fields:
-                search_conditions.append(
-                    {
-                        field: numeric_value
-                    }
-                )
+            for field in integer_fields:
+                search_conditions.append({
+                    field: integer_value
+                })
 
-            # Some values are integers rather than floats
-            if numeric_value.is_integer():
-                integer_value = int(
-                    numeric_value
-                )
+    except (ValueError, OverflowError):
+        pass
 
-                integer_fields = [
-                    "customer_age",
-                    "quantity",
-                    "delivery_days",
-                    "inventory_level",
-                    "order_year",
-                    "version"
-                ]
+    return {
+        "$or": search_conditions
+    }
 
-                for field in integer_fields:
-                    search_conditions.append(
-                        {
-                            field: integer_value
-                        }
-                    )
 
-        except ValueError:
-            # Search term is not a number.
-            # Continue using text search only.
-            pass
+# ============================================================
+# MongoDB search
+# ============================================================
 
-        mongo_query = {
-            "$or": search_conditions
-        }
+def search_mongodb(
+    search_term: str = "",
+    limit: int = DEFAULT_LIMIT,
+    offset: int = 0,
+) -> dict:
+    safe_limit = normalize_limit(limit)
+    safe_offset = normalize_offset(offset)
 
-    # --------------------------------------------------------
-    # Execute MongoDB query
-    # --------------------------------------------------------
+    mongo_query = build_mongodb_query(
+        search_term
+    )
+
+    total = mongo_collection.count_documents(
+        mongo_query
+    )
 
     cursor = (
         mongo_collection
         .find(mongo_query)
-        .sort(
-            "transaction_id",
-            1
-        )
+        .sort("transaction_id", 1)
+        .skip(safe_offset)
         .limit(safe_limit)
     )
 
     results = []
 
-    # --------------------------------------------------------
-    # Convert MongoDB documents for API response
-    # --------------------------------------------------------
-
     for document in cursor:
-
         result = mongodb_document_to_dict(
             document
         )
 
         result["source"] = "NoSQL"
+        results.append(result)
 
-        results.append(
-            result
-        )
-
-    return results
-
+    return create_page(
+        items=results,
+        total=total,
+        limit=safe_limit,
+        offset=safe_offset,
+    )
 
 
 # ============================================================
@@ -522,45 +414,73 @@ def search_mongodb(
 def search_all_databases(
     database: Session,
     search_term: str = "",
-    limit: int = DEFAULT_LIMIT
-) -> list:
-    safe_limit = normalize_limit(
-        limit
+    limit: int = DEFAULT_LIMIT,
+    offset: int = 0,
+) -> dict:
+    safe_limit = normalize_limit(limit)
+    safe_offset = normalize_offset(offset)
+
+    # --------------------------------------------------------
+    # PostgreSQL query
+    # --------------------------------------------------------
+
+    sql_condition = build_sql_search_condition(
+        search_term
     )
 
-    # Query enough records from both databases
-    # so duplicate SHARED records can be merged.
-    sql_results = search_postgresql(
-        database=database,
-        search_term=search_term,
-        limit=MAX_LIMIT
+    sql_statement = select(
+        SalesTransaction
     )
 
-    mongodb_results = search_mongodb(
-        search_term=search_term,
-        limit=MAX_LIMIT
+    if sql_condition is not None:
+        sql_statement = sql_statement.where(
+            sql_condition
+        )
+
+    sql_statement = sql_statement.order_by(
+        SalesTransaction.transaction_id
     )
+
+    sql_records = database.scalars(
+        sql_statement
+    ).all()
+
+    # --------------------------------------------------------
+    # MongoDB query
+    # --------------------------------------------------------
+
+    mongo_query = build_mongodb_query(
+        search_term
+    )
+
+    mongodb_cursor = (
+        mongo_collection
+        .find(mongo_query)
+        .sort("transaction_id", 1)
+    )
+
+    # --------------------------------------------------------
+    # Combine records
+    # --------------------------------------------------------
 
     combined_records = {}
 
-    # --------------------------------------------------------
-    # Add PostgreSQL records
-    # --------------------------------------------------------
+    for record in sql_records:
+        result = sql_record_to_dict(
+            record
+        )
 
-    for record in sql_results:
-        transaction_id = record[
-            "transaction_id"
-        ]
+        result["source"] = "SQL"
 
         combined_records[
-            transaction_id
-        ] = record
+            result["transaction_id"]
+        ] = result
 
-    # --------------------------------------------------------
-    # Add MongoDB records
-    # --------------------------------------------------------
+    for document in mongodb_cursor:
+        mongo_record = mongodb_document_to_dict(
+            document
+        )
 
-    for mongo_record in mongodb_results:
         transaction_id = mongo_record[
             "transaction_id"
         ]
@@ -570,7 +490,6 @@ def search_all_databases(
                 transaction_id
             ]
 
-            # The transaction exists in both databases.
             sql_record["source"] = (
                 "SQL + NoSQL"
             )
@@ -584,11 +503,11 @@ def search_all_databases(
             )
 
             if (
-            sql_record.get("version")
-                == mongo_record.get("version")
+                sql_record["sql_version"]
+                == sql_record["nosql_version"]
             ):
                 sql_record[
-                "replication_status"
+                    "replication_status"
                 ] = "SYNCED"
 
             else:
@@ -597,25 +516,39 @@ def search_all_databases(
                 ] = "VERSION_MISMATCH"
 
         else:
-            # MongoDB-only transaction.
+            mongo_record["source"] = "NoSQL"
+
             combined_records[
                 transaction_id
             ] = mongo_record
 
     # --------------------------------------------------------
-    # Sort results
+    # Sort unique records
     # --------------------------------------------------------
 
     sorted_records = sorted(
         combined_records.values(),
-        key=lambda record:
-            record["transaction_id"]
+        key=lambda record: record["transaction_id"]
     )
 
-    return sorted_records[
-        :safe_limit
+    # Total is calculated before pagination.
+
+    total = len(sorted_records)
+
+    # --------------------------------------------------------
+    # Pagination
+    # --------------------------------------------------------
+
+    paginated_records = sorted_records[
+        safe_offset:safe_offset + safe_limit
     ]
 
+    return create_page(
+        items=paginated_records,
+        total=total,
+        limit=safe_limit,
+        offset=safe_offset,
+    )
 
 
 # ============================================================
@@ -626,43 +559,44 @@ def search_records(
     source: str,
     database: Session,
     search_term: str = "",
-    limit: int = DEFAULT_LIMIT
-) -> list:
+    limit: int = DEFAULT_LIMIT,
+    offset: int = 0,
+) -> dict:
     normalized_source = (
-        source
-        .strip()
-        .lower()
+        source.strip().lower()
     )
 
     if normalized_source == "sql":
         return search_postgresql(
             database=database,
             search_term=search_term,
-            limit=limit
+            limit=limit,
+            offset=offset,
         )
 
     if normalized_source in {
         "nosql",
         "mongodb",
-        "mongo"
+        "mongo",
     }:
         return search_mongodb(
             search_term=search_term,
-            limit=limit
+            limit=limit,
+            offset=offset,
         )
 
     if normalized_source in {
         "all",
-        "both"
+        "both",
     }:
         return search_all_databases(
             database=database,
             search_term=search_term,
-            limit=limit
+            limit=limit,
+            offset=offset,
         )
 
     raise ValueError(
         "Unknown search source. "
-        "Expected one of: "
-        "all, sql, nosql."
+        "Expected one of: all, sql, nosql."
     )

@@ -1,495 +1,133 @@
-# SQL and NoSQL Data Management System
+# SQL and NoSQL Sales Data Management System
 
-This project is a full-stack application that uses both a relational SQL database and a NoSQL document database.
+A full-stack Data-Intensive Systems course project demonstrating storage partitioning, searching, editing, and application-level replication across PostgreSQL and MongoDB.
 
-The application was developed as a Data-Intensive Systems course assignment. The purpose of the project is to demonstrate data partitioning between PostgreSQL and MongoDB, searching across both databases, modifying data, and synchronizing replicated records.
+## Technology stack
 
-## Technologies
+- **Frontend:** React, Vite, JavaScript, CSS
+- **Backend:** Python, FastAPI, SQLAlchemy, Psycopg, PyMongo, Pydantic
+- **Databases:** PostgreSQL (SQL) and MongoDB (NoSQL)
+- **Development:** VS Code, pgAdmin 4, MongoDB Compass
 
-### Backend
+## Dataset and preparation
 
-- Python
-- FastAPI
-- SQLAlchemy
-- Psycopg
-- PyMongo
-- Pydantic
+The professor-provided `Sales_transactions_2022_2025.csv` contains 18,045 rows and 36 transaction fields, covering 2022–2025. Data validation identified 45 exact duplicate rows. The cleaned dataset, `data/Sales_transactions_2022_2025_cleaned.csv`, contains **18,000 unique transactions**. The accompanying data dictionary explains the source fields.
 
-### Databases
+Missing source values are preserved as database `NULL` / MongoDB `null`, rather than being replaced with fabricated values. In particular, a blank return reason can be legitimate when the transaction was not returned. `Storage_Type` and `Version` are application-managed metadata added during import, not original source columns.
 
-- PostgreSQL
-- MongoDB
+The earlier 300-row synthetic data generator was used during initial development; the application now uses the professor-provided cleaned dataset.
 
-### Frontend
+## Data partitioning
 
-- React
-- Vite
-- JavaScript
-- CSS
+| Storage group | Unique transactions | PostgreSQL rows | MongoDB documents |
+|---|---:|---:|---:|
+| `SQL_ONLY` | 6,000 | 6,000 | 0 |
+| `NOSQL_ONLY` | 6,000 | 0 | 6,000 |
+| `SHARED` | 6,000 | 6,000 | 6,000 |
+| **Total** | **18,000** | **12,000** | **12,000** |
 
-### Development Tools
+The importer assigns storage groups deterministically after sorting by `Transaction_ID`. Shared transactions have the same `transaction_id` in both databases.
 
-- Visual Studio Code
-- pgAdmin 4
-- MongoDB Compass
-- Git
-- GitHub
+## Architecture and functionality
 
----
+`React + Vite` → HTTP/JSON → `FastAPI` → `SQLAlchemy/PostgreSQL` and `PyMongo/MongoDB`.
 
-## Dataset
+### Search
 
-The provided CSV file contains a data dictionary describing the structure of sales transaction data.
+- Search PostgreSQL only, MongoDB only, or both databases.
+- Search text, identifiers, dates, and selected numeric values.
+- Combined results are deduplicated by `transaction_id` so shared transactions appear once.
+- Server-side pagination uses `limit` and `offset`; the API returns `items`, `total`, `limit`, and `offset`.
 
-Because the provided file contains schema definitions rather than actual transaction records, a synthetic dataset was generated based on the provided:
+Examples:
 
-- column names
-- data types
-- example values
-- business meanings
-
-The data generator is located at:
-
-```text
-data/generate_mock_data.py
+```http
+GET /api/search/sql?q=Laptop&limit=50&offset=0
+GET /api/search/nosql?q=Laptop&limit=50&offset=0
+GET /api/search/all?q=Laptop&limit=50&offset=0
 ```
 
-The generator uses a fixed random seed so that the same dataset is created every time.
+Response structure:
 
-It generates:
-
-```text
-300 synthetic sales transactions
+```json
+{
+  "items": [],
+  "total": 18000,
+  "limit": 50,
+  "offset": 0
+}
 ```
 
-The generated dataset is stored in:
+`total` above is an illustrative unfiltered All Data value; filtered searches return their own matching count.
 
-```text
-data/sales_mock_data.csv
-```
+### Partial updates and replication
 
----
-
-## Data Partitioning
-
-The 300 unique transactions are divided into three equal groups.
-
-```text
-100 SQL_ONLY
-100 NOSQL_ONLY
-100 SHARED
-```
-
-### SQL_ONLY
-
-100 transactions exist only in PostgreSQL.
-
-### NOSQL_ONLY
-
-100 transactions exist only in MongoDB.
-
-### SHARED
-
-100 transactions are replicated into both PostgreSQL and MongoDB.
-
-Therefore the physical record counts are:
-
-```text
-PostgreSQL:
-100 SQL_ONLY
-+ 100 SHARED
-= 200 records
-
-MongoDB:
-100 NOSQL_ONLY
-+ 100 SHARED
-= 200 documents
-```
-
-The total number of unique transactions remains:
-
-```text
-300
-```
-
----
-
-## Architecture
-
-```text
-            React + Vite
-                |
-                | HTTP / JSON
-                v
-             FastAPI
-                |
-    +-----------+-----------+
-    |                       |
-    v                       v
-SQLAlchemy              PyMongo
-    |                       |
-    v                       v
-PostgreSQL              MongoDB
-sales_sql_db        sales_nosql_db
-    |                       |
-    +-----------+-----------+
-                |
-            SHARED data
-```
-
-FastAPI provides a common application layer for accessing both database technologies.
-
----
-
-## PostgreSQL
-
-The SQL database is:
-
-```text
-sales_sql_db
-```
-
-The primary table is:
-
-```text
-sales_transactions
-```
-
-The SQL database contains:
-
-```text
-SQL_ONLY
-SHARED
-```
-
-transactions.
-
----
-
-## MongoDB
-
-The MongoDB database is:
-
-```text
-sales_nosql_db
-```
-
-The collection is:
-
-```text
-sales_transactions
-```
-
-The NoSQL database contains:
-
-```text
-NOSQL_ONLY
-SHARED
-```
-
-transactions.
-
----
-
-## Search Functionality
-
-The backend supports searches against each database individually and across both databases.
-
-Available search sources are:
-
-```text
-sql
-nosql
-all
-```
-
-Example endpoints:
-
-```text
-GET /api/search/sql?q=Laptop
-GET /api/search/nosql?q=Laptop
-GET /api/search/all?q=Laptop
-```
-
-The search supports text and numeric fields.
-
-Example search terms include:
-
-```text
-Laptop
-Helsinki
-Completed
-2024
-899
-SHARED
-```
-
-### Combined Search
-
-When searching all databases, SHARED transactions would normally appear twice because they exist in both PostgreSQL and MongoDB.
-
-The application deduplicates combined results using:
-
-```text
-transaction_id
-```
-
-Therefore a complete unfiltered search produces:
-
-```text
-PostgreSQL: 200 records
-MongoDB: 200 records
-All Data: 300 unique records
-```
-
----
-
-## Data Modification
-
-Transactions can be modified through the FastAPI backend.
-
-The update endpoint is:
-
-```text
+```http
 PATCH /api/transactions/{transaction_id}
 ```
 
-Partial updates are supported.
-
-Example:
+Example request body:
 
 ```json
-{
-"customer_rating": 5
-}
+{"customer_rating": 5}
 ```
 
-Certain system-managed fields cannot be modified manually:
+- `SQL_ONLY` updates PostgreSQL.
+- `NOSQL_ONLY` updates MongoDB.
+- `SHARED` updates both databases and increments the version number.
+- Shared updates compare versions and report synchronization status; a compensating restore is attempted if a PostgreSQL commit fails after the MongoDB update.
+- The implementation is **application-level synchronous replication**, not a distributed ACID transaction. A failure during compensation may require manual reconciliation.
+- Partial updates support intentionally setting nullable fields to `null`.
 
-```text
-transaction_id
-storage_type
-version
-```
+The React interface provides source selection, search, paginated results, and an Edit form. It sends only changed fields in PATCH requests.
 
----
-
-## Replication Protocol
-
-The system implements synchronous application-level replication for SHARED records.
-
-The update behavior depends on the location of the transaction.
-
-```text
-SQL_ONLY
-|
-v
-PostgreSQL
-
-
-NOSQL_ONLY
-|
-v
-MongoDB
-
-
-SHARED
-|
-v
-PostgreSQL + MongoDB
-```
-
-Each transaction contains a version number.
-
-Example initial state:
-
-```text
-PostgreSQL version = 1
-MongoDB version = 1
-```
-
-After modifying a SHARED record:
-
-```text
-PostgreSQL version = 2
-MongoDB version = 2
-```
-
-The replication result is reported as:
-
-```text
-SYNCED
-```
-
-when both versions match.
-
-If the versions differ, the replication layer reports:
-
-```text
-VERSION_MISMATCH
-```
-
-The replication implementation also includes rollback or compensation handling for database update failures.
-
----
-
-## Example Replication
-
-A SHARED transaction such as:
-
-```text
-T20000201
-```
-
-can exist simultaneously in PostgreSQL and MongoDB.
-
-Updating:
-
-```json
-{
-"customer_rating": 5
-}
-```
-
-updates both database copies and increases the version number.
-
-The application can then verify:
-
-```text
-PostgreSQL:
-customer_rating = 5
-version = 2
-
-MongoDB:
-customer_rating = 5
-version = 2
-
-Replication status:
-SYNCED
-```
-
----
-
-# Project Structure
+## Project structure
 
 ```text
 data_intensive_A4/
-|
 ├── data/
-│ ├── sales_data_dictionary.csv
-│ ├── sales_mock_data.csv
-│ └── generate_mock_data.py
-|
+│   ├── Sales_transactions_2022_2025_cleaned.csv
+│   ├── sales_data_dictionary.csv
+│   └── generate_mock_data.py           # earlier development utility, if retained
 ├── backend/
-│ ├── .env.example
-│ ├── requirements.txt
-│ ├── create_tables.py
-│ ├── import_data.py
-│ ├── test_connection.py
-│ |
-│ └── app/
-│   ├── __init__.py
-│   ├── config.py
-│   ├── database.py
-│   ├── models.py
-│   ├── schemas.py
-│   ├── search.py
-│   ├── replication.py
-│   └── main.py
-|
+│   ├── .env.example
+│   ├── requirements.txt
+│   ├── create_tables.py
+│   ├── import_data.py
+│   ├── test_connection.py
+│   └── app/
+│       ├── config.py
+│       ├── database.py
+│       ├── models.py
+│       ├── schemas.py
+│       ├── search.py
+│       ├── replication.py
+│       └── main.py
 ├── frontend/
-│ ├── package.json
-│ ├── package-lock.json
-│ ├── vite.config.js
-│ |
-│ └── src/
-│    ├── api.js
-│    ├── App.jsx
-│    ├── index.css
-│    └── main.jsx
-|
+│   ├── package.json
+│   ├── vite.config.js
+│   └── src/
+│       ├── api.js
+│       ├── App.jsx
+│       ├── index.css
+│       └── main.jsx
 ├── .gitignore
 └── README.md
 ```
 
----
+The structure is representative; check optional files and the dictionary filename against the repository before publishing.
 
-# Installation
+## Local setup (Windows / PowerShell)
 
-## Requirements
+### Prerequisites
 
-Install the following software:
+Python, Node.js/npm, PostgreSQL, and MongoDB Community Server must be installed and running.
 
-- Python
-- PostgreSQL
-- MongoDB Community Server
-- Node.js and npm
-- Git
+### 1. Database configuration
 
-The databases can be inspected using:
+Create PostgreSQL database `sales_sql_db`. MongoDB database `sales_nosql_db` is created when documents are first inserted.
 
-- pgAdmin 4
-- MongoDB Compass
-
----
-
-## 1. Create the PostgreSQL Database
-
-Create:
-
-```sql
-CREATE DATABASE sales_sql_db;
-```
-
-MongoDB does not need to be created manually. The MongoDB database and collection are created when documents are first inserted.
-
----
-
-## 2. Backend Setup
-
-Navigate to:
-
-```text
-backend/
-```
-
-Create a virtual environment:
-
-```powershell
-python -m venv .venv
-```
-
-Activate it:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-```
-
-Install dependencies:
-
-```powershell
-python -m pip install -r requirements.txt
-```
-
----
-
-## 3. Environment Configuration
-
-Create:
-
-```text
-backend/.env
-```
-
-using:
-
-```text
-backend/.env.example
-```
-
-as a template.
-
-Example:
+Create `backend/.env` from `.env.example`:
 
 ```env
 SQL_DATABASE_URL=postgresql+psycopg://postgres:YOUR_PASSWORD@localhost:5432/sales_sql_db
@@ -497,154 +135,66 @@ MONGODB_URL=mongodb://localhost:27017
 MONGODB_DATABASE=sales_nosql_db
 ```
 
-Replace:
+Keep the actual `.env` outside version control. If a password contains special URL characters, URL-encode it.
 
-```text
-YOUR_PASSWORD
-```
+### 2. Backend
 
-with the local PostgreSQL password.
-
-The real `.env` file is excluded from Git.
-
----
-
-## 4. Generate Synthetic Data
-
-From the project backend directory, run:
+From `backend/`:
 
 ```powershell
-python ..\data\generate_mock_data.py
-```
-
-The generator validates that the resulting dataset contains:
-
-```text
-Total records: 300
-SQL_ONLY: 100
-NOSQL_ONLY: 100
-SHARED: 100
-```
-
----
-
-## 5. Create PostgreSQL Tables
-
-Run:
-
-```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python test_connection.py
 python create_tables.py
-```
-
-This creates:
-
-```text
-sales_transactions
-```
-
-inside:
-
-```text
-sales_sql_db
-```
-
----
-
-## 6. Import Data
-
-Run:
-
-```powershell
 python import_data.py
 ```
 
-The importer distributes records according to `storage_type`.
+The last command is **validation-only**. It checks the CSV and prepares the 6,000/6,000/6,000 partition without changing database contents.
 
-Expected result:
+**Warning:** The following command deletes/replaces the existing transaction data in both databases. Back up both databases, verify the target database names and schema, then run it only when replacement is intended:
 
-```text
-PostgreSQL: 200
-MongoDB: 200
+```powershell
+python import_data.py --apply --replace
 ```
 
----
-
-## 7. Start Backend
-
-Run:
+Start the API:
 
 ```powershell
 uvicorn app.main:app --reload
 ```
 
-FastAPI runs at:
+API documentation: `http://127.0.0.1:8000/docs`.
 
-```text
-http://127.0.0.1:8000
-```
+### 3. Frontend
 
-Interactive API documentation is available at:
-
-```text
-http://127.0.0.1:8000/docs
-```
-
----
-
-## 8. Start Frontend
-
-Open another terminal:
+In a separate terminal, from `frontend/`:
 
 ```powershell
-cd frontend
-```
-
-Install dependencies:
-
-```powershell
-npm install
-```
-
-Start Vite:
-
-```powershell
-npm run dev
-```
-
-If PowerShell blocks the npm PowerShell wrapper, use:
-
-```powershell
+npm.cmd install
 npm.cmd run dev
 ```
 
-The Vite terminal displays the local frontend address.
+Open the local URL displayed by Vite (typically `http://localhost:5173`). The Vite proxy forwards `/api` requests to FastAPI on port 8000.
 
----
+## Verification
 
+1. Run the importer in validation-only mode: 18,000 unique transactions, 6,000 in each storage group.
+2. Verify PostgreSQL has 12,000 rows and MongoDB has 12,000 documents after import.
+3. Search `all` with an empty query: `total` should be 18,000, with no duplicate shared transactions.
+4. Verify pagination (`limit=50`, `offset=0` and `offset=50`) returns different pages.
+5. PATCH a SQL-only, a NoSQL-only, and a shared transaction; confirm each update reaches the intended database(s).
+6. For a shared update, verify the same changed value and version in both databases.
+7. Check that nullable fields display correctly and can be updated to `null`.
 
-# Security
+## Security and limitations
 
-Sensitive environment variables are stored in:
+- Never commit `.env`, `.venv`, `node_modules`, or database backups containing credentials.
+- The cleaned CSV is course data: confirm the instructor permits publishing it in a public repository. If not, keep it outside Git and explain how to obtain it.
+- Combined All Data search currently merges matching SQL and MongoDB records in backend memory before applying pagination. This is suitable for the course dataset but should be optimized for substantially larger datasets.
+- Local development setup does not implement production authentication, authorization, or distributed transaction guarantees.
 
-```text
-backend/.env
-```
+## Author
 
-and excluded using `.gitignore`.
-
-The repository should not contain:
-
-```text
-backend/.env
-backend/.venv/
-frontend/node_modules/
-frontend/dist/
-```
-
----
-
-# Author
-
-joonasaf
-
-Data-Intensive Systems Course Project
+Joonas Romppanen  
+Data-Intensive Systems course project

@@ -2,6 +2,7 @@ from fastapi import (
     Depends,
     FastAPI,
     HTTPException,
+    Query
 )
 
 from sqlalchemy.orm import Session
@@ -37,17 +38,27 @@ def health_check():
 
 @app.get("/api/search/{source}")
 def search_data(
-    source: str,
-    q: str = "",
-    limit: int = 100,
-    database: Session = Depends(get_sql_db)
+	source: str,
+	q: str = "",
+	limit: int = Query(
+    	default=50,
+    	ge=1,
+    	le=500
+	),
+	offset: int = Query(
+    	default=0,
+    	ge=0
+	),
+	database: Session = Depends(get_sql_db)
 ):
+    
     try:
         return search_records(
             source=source,
             database=database,
             search_term=q,
-            limit=limit
+            limit=limit,
+            offset=offset
         )
     
     except ValueError as error:
@@ -55,6 +66,7 @@ def search_data(
             status_code=400,
             detail=str(error)
         )
+
 
 
 #---------------------------------------------
@@ -68,7 +80,7 @@ def update_transaction_record(
     database: Session = Depends(get_sql_db)
 ):
     updates = update_data.model_dump(
-        exclude_none=True
+        exclude_unset=True
     )
 
     try:
